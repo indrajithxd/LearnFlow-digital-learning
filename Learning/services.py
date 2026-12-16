@@ -6,15 +6,18 @@ from .models import Course, Lesson, Enrollment, LessonProgress, Certificate
 
 
 def enroll_learner(user, course_id):
-    # only published courses can be enrolled in
-    course = get_object_or_404(Course, id=course_id, status="PUBLISHED")
+    course = get_object_or_404(
+        Course,
+        id=course_id,
+        status="PUBLISHED"
+    )
 
-    enrollment = Enrollment.objects.filter(learner=user, course=course).first()
-    if enrollment:
-        return enrollment, False          
+    enrollment, created = Enrollment.objects.get_or_create(
+        learner=user,
+        course=course
+    )
 
-    enrollment = Enrollment.objects.create(learner=user, course=course)
-    return enrollment, True
+    return enrollment, created
 
 
 def calculate_progress(enrollment):
@@ -43,35 +46,54 @@ def issue_certificate_if_eligible(enrollment):
 
     if progress["total_required"] == 0:
         return None
+
     if progress["completed_required"] < progress["total_required"]:
         return None
 
-    certificate = Certificate.objects.filter(enrollment=enrollment).first()
-    if certificate:
-        return certificate              
-    return Certificate.objects.create(enrollment=enrollment)
+    certificate, created = Certificate.objects.get_or_create(
+        enrollment=enrollment
+    )
+
+    return certificate
 
 
 def complete_lesson(user, lesson_id):
     lesson = get_object_or_404(Lesson, id=lesson_id)
 
-    enrollment = Enrollment.objects.filter(learner=user, course=lesson.course).first()
-    if not enrollment:
-        raise PermissionDenied("You are not enrolled in this course.")
-
-    required_lessons = Lesson.objects.filter(course=lesson.course, is_required=True)
-    for other in required_lessons:
-        if other.sequence < lesson.sequence:
-            done = LessonProgress.objects.filter(enrollment=enrollment, lesson=other).exists()
-            if not done:
-                raise ValidationError("Complete the earlier required lessons first.")
-
     with transaction.atomic():
-        created = False
-        progress = LessonProgress.objects.filter(enrollment=enrollment, lesson=lesson).first()
-        if not progress:
-            progress = LessonProgress.objects.create(enrollment=enrollment, lesson=lesson)
-            created = True
+
+        enrollment = Enrollment.objects.select_for_update().filter(
+            learner=user,
+            course=lesson.course
+        ).first()
+
+        if not enrollment:
+            raise PermissionDenied(
+                "You are not enrolled in this course."
+            )
+
+        required_lessons = Lesson.objects.filter(
+            course=lesson.course,
+            is_required=True
+        )
+
+        for other in required_lessons:
+            if other.sequence < lesson.sequence:
+                done = LessonProgress.objects.filter(
+                    enrollment=enrollment,
+                    lesson=other
+                ).exists()
+
+                if not done:
+                    raise ValidationError(
+                        "Complete the earlier required lessons first."
+                    )
+
+        progress, created = LessonProgress.objects.get_or_create(
+            enrollment=enrollment,
+            lesson=lesson
+        )
+
         certificate = issue_certificate_if_eligible(enrollment)
 
     return progress, created, certificate

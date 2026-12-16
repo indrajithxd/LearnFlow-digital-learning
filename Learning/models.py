@@ -26,7 +26,13 @@ class Lesson(models.Model):
     is_required = models.BooleanField(default=True)
 
     class Meta:
-        unique_together = ("course", "sequence")
+       unique_together = ("course", "sequence")
+       constraints = [
+           models.CheckConstraint(
+              condition=models.Q(sequence__gte=1),
+              name="lesson_sequence_at_least_one"
+            )
+        ]
 
 
 class Enrollment(models.Model):
